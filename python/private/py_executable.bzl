@@ -18,6 +18,7 @@ load("@bazel_skylib//lib:paths.bzl", "paths")
 load("@bazel_skylib//lib:structs.bzl", "structs")
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
+load("@fsmanifestinfo.bzl", "fsmanifest", "CATEGORY_FIRST_PARTY", "CATEGORY_OTHER_PARTY")
 load(":attr_builders.bzl", "attrb")
 load(
     ":attributes.bzl",
@@ -284,8 +285,131 @@ def _get_debugger_deps(ctx, runtime_details):
     return []
 
 def _get_extra_providers(ctx, main_py, runtime_details):
-    _ = ctx, main_py, runtime_details  # @unused
-    return []
+    """Generate FSManifestInfo provider for py_binary.
+
+    Args:
+        ctx: The rule context
+        main_py: The main python file (unused)
+        runtime_details: Runtime details struct (unused)
+
+    Returns:
+        List of providers including FSManifestInfo
+    """
+    _ = main_py, runtime_details  # @unused
+    # Collect all Python sources and runfiles
+    entries = {}
+    metadata = {}
+
+    # Helper to determine category based on path
+    def _get_category(file_path):
+        if "/site-packages/" in file_path or "/site_packages/" in file_path:
+            return CATEGORY_OTHER_PARTY  # Third-party dependencies
+        return CATEGORY_FIRST_PARTY  # Application code
+
+    # Helper to remap file paths based on content
+    def _remap_path(file):
+        path = file.short_path
+        # Remove leading ../ from external paths
+        if path.startswith("../"):
+            path = path[3:]
+
+        # Check if this is a site-packages file (third-party dependency)
+        if "/site-packages/" in path or "/site_packages/" in path:
+            # Extract the part after site-packages/
+            parts = path.split("site-packages/")
+            if len(parts) > 1:
+                # Merge into single site-packages tree
+                return "/app/site-packages/" + parts[-1]
+            parts = path.split("site_packages/")
+            if len(parts) > 1:
+                return "/app/site-packages/" + parts[-1]
+
+        # Application source files go to src/
+        # Remove any _main/ prefix for cleaner paths
+        if path.startswith("_main/"):
+            path = path[6:]
+        return "/app/src/" + path
+
+    # Collect all Python files from PyInfo
+    all_deps = ctx.attr.deps + []
+
+    # Add direct sources from srcs
+    for src in ctx.files.srcs:
+        if src.extension in ["py", "pyc", "pyi"]:
+            entry_path = _remap_path(src)
+            category = _get_category(src.short_path)
+            entries[entry_path] = fsmanifest.make_file(
+                src = src,
+                category = category,
+            )
+
+    # Add data files to runfiles directory structure only
+    # This maintains compatibility with bazel-runfiles package
+    for data_target in ctx.attr.data:
+        if hasattr(data_target, "files"):
+            for data_file in data_target.files.to_list():
+                # Data files only go to runfiles directory (not src)
+                path = data_file.short_path
+                if path.startswith("../"):
+                    # External workspace files
+                    runfiles_path = path[3:]  # Remove ../
+                else:
+                    # Main workspace files
+                    runfiles_path = "_main/" + path
+
+                # Add to runfiles directory for bazel-runfiles access
+                entries["/app.runfiles/" + runfiles_path] = fsmanifest.make_file(
+                    src = data_file,
+                    category = CATEGORY_FIRST_PARTY,
+                )
+
+    # Process dependencies to collect all Python files
+    for dep in all_deps:
+        if PyInfo in dep:
+            py_info = dep[PyInfo]
+
+            # Process transitive sources
+            for src_file in py_info.transitive_sources.to_list():
+                if src_file.extension in ["py"]:
+                    entry_path = _remap_path(src_file)
+                    category = _get_category(src_file.short_path)
+                    entries[entry_path] = fsmanifest.make_file(
+                        src = src_file,
+                        category = category,
+                    )
+
+            # Process transitive pyc files if available
+            if hasattr(py_info, "transitive_pyc_files"):
+                for pyc_file in py_info.transitive_pyc_files.to_list():
+                    entry_path = _remap_path(pyc_file)
+                    category = _get_category(pyc_file.short_path)
+                    entries[entry_path] = fsmanifest.make_file(
+                        src = pyc_file,
+                        category = category,
+                    )
+
+            # Process transitive pyi files if available
+            if hasattr(py_info, "transitive_pyi_files"):
+                for pyi_file in py_info.transitive_pyi_files.to_list():
+                    entry_path = _remap_path(pyi_file)
+                    category = _get_category(pyi_file.short_path)
+                    entries[entry_path] = fsmanifest.make_file(
+                        src = pyi_file,
+                        category = category,
+                    )
+
+        # Also check for shared libraries in default_runfiles
+        if hasattr(dep, "default_runfiles"):
+            for file in dep.default_runfiles.files.to_list():
+                if file.extension == "so":
+                    entry_path = _remap_path(file)
+                    category = _get_category(file.short_path)
+                    entries[entry_path] = fsmanifest.make_file(
+                        src = file,
+                        category = category,
+                    )
+
+    return [fsmanifest.create_manifest(entries, metadata)]
 
 def _get_stamp_flag(ctx):
     # NOTE: Undocumented API; private to builtins
