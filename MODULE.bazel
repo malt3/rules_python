@@ -10,6 +10,7 @@ bazel_dep(name = "package_metadata", version = "0.0.13")
 bazel_dep(name = "platforms", version = "0.0.11")
 bazel_dep(name = "pypackaging.bzl", version = "0.4.1")
 bazel_dep(name = "rules_cc", version = "0.2.28")
+bazel_dep(name = "rules_runfiles_group", version = "99.0.0-dev.20261009.1.f6acddf")
 bazel_dep(name = "toml.bzl", version = "0.4.1")
 
 # Those are loaded only when using py_proto_library
