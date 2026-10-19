@@ -5,3 +5,6 @@ build --noremote_accept_cached
 import %workspace%/../../../downloader_cfg.bazelrc
 common --experimental_downloader_config=../../../downloader_config.cfg
 common --lockfile_mode=off
+
+# TODO: Delete before merging; see the root .bazelrc.
+common --registry=https://bazel-contrib.github.io/rules_runfiles_group --registry=https://bcr.bazel.build
