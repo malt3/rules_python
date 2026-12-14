@@ -43,7 +43,21 @@ def _impl(rctx):
         platform_config_settings = rctx.attr.platform_config_settings,
         target_platforms = rctx.attr.target_platforms,
     )
+
+    # Match the normalized names emitted by the wheel describer. Repository
+    # patterns would miss named groups and expose version-specific spoke names.
+    bucket_load = 'load("@rules_runfiles_group//runfiles_group:policy.bzl", "runfiles_group_bucket")\n'
+    buckets = []
     for path, contents in aliases.items():
+        package = path.partition("/")[0]
+        if package in rctx.attr.whl_map:
+            buckets.append("//{}:runfiles_group".format(package))
+            contents = bucket_load + contents + "\n" + render.call(
+                "runfiles_group_bucket",
+                name = repr("runfiles_group"),
+                patterns = render.list(["rules_python#pypi/" + package]),
+                visibility = render.list(["//visibility:public"]),
+            )
         rctx.file(path, contents)
 
     # NOTE: we are using the canonical name with the double '@' in order to
@@ -52,7 +66,11 @@ def _impl(rctx):
     # `requirement`, et al. macros.
     macro_tmpl = "@@{name}//{{}}:{{}}".format(name = rctx.attr.name)
 
-    rctx.file("BUILD.bazel", _BUILD_FILE_CONTENTS)
+    rctx.file("BUILD.bazel", bucket_load + _BUILD_FILE_CONTENTS + render.call(
+        "runfiles_group_bucket",
+        name = repr("runfiles_group"),
+        includes = render.list(sorted(buckets)),
+    ))
     rctx.template(
         "config.bzl",
         rctx.attr._config_template,

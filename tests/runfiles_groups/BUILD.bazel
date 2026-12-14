@@ -22,6 +22,19 @@ genrule(
     cmd = "touch $@",
 )
 
+genrule(
+    name = "generate_resource",
+    outs = ["resource.txt"],
+    cmd = "touch $@",
+)
+
+# A singleton generated output can look like a plain file. Keep its data too.
+filegroup(
+    name = "resource_bundle",
+    srcs = [":generate_resource"],
+    data = ["extra.txt"],
+)
+
 filegroup(
     name = "files",
     srcs = ["fg.txt"],
@@ -91,9 +104,11 @@ py_library(
 _DATA = [
     ":files",
     ":generated",
+    ":resource_bundle",
     ":outputs_and_runfiles",
     ":outputs_only",
     "bin.txt",
+    "data.txt",  # Also in lib_a.
 ]
 
 py_binary(
@@ -193,12 +208,16 @@ runfiles_group_analysis_test(
     expected_group_names = [
         "rules_python#runtime",
         "rules_python#pypi/foo_pkg",
+        "@@//tests/runfiles_groups:bin.txt",
+        "@@//tests/runfiles_groups:data.txt",
         "@@//tests/runfiles_groups:files",
         "@@//tests/runfiles_groups:generated",
+        "@@//tests/runfiles_groups:generated_file.txt",
         "@@//tests/runfiles_groups:lib_a",
         "@@//tests/runfiles_groups:lib_b",
         "@@//tests/runfiles_groups:outputs_and_runfiles",
         "@@//tests/runfiles_groups:outputs_only",
+        "@@//tests/runfiles_groups:resource_bundle",
         "@@//tests/runfiles_groups:srcs_with_runfiles",
         "@@//tests/runfiles_groups:bin",
     ],

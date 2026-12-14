@@ -1,6 +1,8 @@
 """Tests for what ends up in which runfiles group."""
 
 load("@bazel_features//:features.bzl", "bazel_features")
+load("@rules_runfiles_group//runfiles_group:policy.bzl", "runfiles_group_policy")
+load("@rules_runfiles_group//runfiles_group:providers.bzl", "RunfilesGroupBucketInfo")
 load("@rules_testing//lib:analysis_test.bzl", "analysis_test")
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
 load("@rules_testing//lib:truth.bzl", "matching")
@@ -9,7 +11,7 @@ load("//python:py_binary.bzl", "py_binary")
 load("//python:py_library.bzl", "py_library")
 load("//python/private:common_labels.bzl", "labels")  # buildifier: disable=bzl-visibility
 load("//tests/support:support.bzl", "NOT_WINDOWS")
-load(":test_rules.bzl", "ResolvedGroupsInfo", "bucket_ml", "resolved_groups")
+load(":test_rules.bzl", "ResolvedGroupsInfo", "resolved_groups")
 
 # Packagers walk the Python toolchain through toolchains_aspects, which takes
 # "*" since Bazel 8.8.0 and a propagation filter since Bazel 9.0.0.
@@ -80,14 +82,18 @@ def _test_namespace_package_venv_links_impl(env, target):
 _tests.append(_test_namespace_package_venv_links)
 
 def _test_configure_with_aspect_hints(name):
-    rt_util.helper_target(bucket_ml, name = name + "_bucket_ml")
+    runfiles_group_policy(
+        name = name + "_layout",
+        groups = {"ml": ["rules_python#pypi/ns_alpha", "rules_python#pypi/ns_beta"]},
+        require_match = True,
+    )
     rt_util.helper_target(
         py_binary,
         name = name + "_bin",
         srcs = ["main.py"],
         main = "main.py",
         deps = _namespace_distributions(name) + [":foo_pkg"],
-        aspect_hints = [name + "_bucket_ml"],
+        aspect_hints = [name + "_layout"],
     )
     rt_util.helper_target(
         resolved_groups,
@@ -103,11 +109,35 @@ def _test_configure_with_aspect_hints(name):
 
 def _test_configure_with_aspect_hints_impl(env, target):
     groups = target[ResolvedGroupsInfo].groups
+    env.expect.that_collection(groups.keys()).contains("ml")
     for distribution in ["ns_alpha", "ns_beta"]:
-        env.expect.that_str(groups["rules_python#pypi/" + distribution].merge_affinity).equals("ml")
+        env.expect.that_collection(groups.keys()).not_contains("rules_python#pypi/" + distribution)
     env.expect.that_str(groups["rules_python#pypi/foo_pkg"].merge_affinity).equals("rules_python")
 
 _tests.append(_test_configure_with_aspect_hints)
+
+def _test_hub_selection(name):
+    analysis_test(
+        name = name,
+        impl = _test_hub_selection_impl,
+        target = "@pypi_alpha//:runfiles_group",
+    )
+
+def _test_wheel_selection(name):
+    analysis_test(
+        name = name,
+        impl = _test_hub_selection_impl,
+        target = "@pypi_alpha//more_itertools:runfiles_group",
+    )
+
+def _test_hub_selection_impl(env, target):
+    # The lock file spells the distribution more-itertools. Both generated
+    # targets must select the same normalized identity as the producer.
+    patterns = target[RunfilesGroupBucketInfo].include.to_list()
+    env.expect.that_collection(patterns).contains(("named", "rules_python#pypi/more_itertools"))
+
+_tests.append(_test_hub_selection)
+_tests.append(_test_wheel_selection)
 
 def runfiles_groups_test_suite(name):
     test_suite(name = name, tests = _tests)

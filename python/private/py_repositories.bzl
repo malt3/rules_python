@@ -74,9 +74,9 @@ def py_repositories(transition_settings = []):
     )
     http_archive(
         name = "rules_runfiles_group",
-        sha256 = "0c5a2998f970e8ec27daa9bc10c3cd0d4a7167371acd70974a75ab8aafb41c74",
-        strip_prefix = "rules_runfiles_group-d105dfab75fb550bcfc0d2cc033b27fad0dfc2e4",
-        url = "https://bazel-contrib.github.io/rules_runfiles_group/assets/rules_runfiles_group/99.0.0-dev.20261019.1.d105dfa/source.tar.gz",
+        sha256 = "643bcf0d18f3904671ce95f6884bdd11dbfa72a63c54b82d43d6482c98754e86",
+        strip_prefix = "rules_runfiles_group-e4b259f0da34f2fd53a6832fa655d187c5d633e5",
+        url = "https://bazel-contrib.github.io/rules_runfiles_group/assets/rules_runfiles_group/99.0.0-dev.20261214.1.e4b259f/source.tar.gz",
     )
     http_archive(
         name = "toml.bzl",

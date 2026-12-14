@@ -12,7 +12,7 @@ A `py_binary` or `py_test` gets these groups:
   Python toolchain's `py_runtime_pair`. The aspect only walks toolchains on
   Bazel 8.8 or later.
 * `rules_python#pypi/<distribution>`: one per PyPI distribution.
-* One per `py_library`, and one per rule target in `data`, named by its label.
+* One per `py_library`, and one per ordinary `data` target (including files), named by its label.
 * The binary's own: its sources, bootstrap files and venv.
 
 Only `//python/private:BUILD.bazel` loads this file, and the rules refer to the
@@ -170,18 +170,26 @@ def _pypi_entry(package, content, weight = None):
         merge_affinity = _MERGE_AFFINITY,
     )
 
-def _own_files(target, ctx, pyc_collection_enabled):
+def _is_plain_data_file(dep):
+    # A filegroup forwarding one generated file can look like a file too.
+    # Preserve any runfiles it contributes in addition to that file.
+    if not _is_file(dep):
+        return False
+    runfiles = dep[DefaultInfo].data_runfiles
+    return not runfiles or (_is_empty(runfiles) and not runfiles.empty_filenames)
+
+def _own_files(target, ctx, pyc_collection_enabled, *, wheel = False):
     """The files a target itself puts into a binary's runfiles.
 
     That is its sources (or their implicit pyc files), its other outputs, and
-    the plain files in its `data`. Its dependencies' files are left to their own
-    groups.
+    a wheel's plain data files. Ordinary data targets describe their own groups.
 
     Args:
         target: {type}`Target` a `py_library`, `py_binary` or `py_test`.
         ctx: {type}`ctx` the aspect ctx.
         pyc_collection_enabled: {type}`bool` whether the binary includes
             implicit pyc files instead of their sources.
+        wheel: Whether to collect plain data files into the distribution.
 
     Returns:
         {type}`depset[File]`
@@ -211,10 +219,11 @@ def _own_files(target, ctx, pyc_collection_enabled):
     else:
         direct.extend([f for f in sources if is_py_source(f)])
 
-    # A plain file listed in several targets' data lands in each of their groups.
-    for dep in ctx.rule.attr.data:
-        if _is_file(dep):
-            direct.append(dep[DefaultInfo].files.to_list()[0])
+    # Avoid constructing a group per file just to fold it back into a wheel.
+    if wheel:
+        for dep in ctx.rule.attr.data:
+            if _is_plain_data_file(dep):
+                direct.append(dep[DefaultInfo].files.to_list()[0])
     return depset(direct, transitive = transitive)
 
 def _dep_fallback(ctx, dep, py_outputs):
@@ -267,21 +276,29 @@ def _executable_dep_fallback(ctx, dep):
     return _dep_fallback(ctx, dep, py_outputs = False)
 
 def _data_fallback(ctx, dep):
-    """The group of a rule target in `data` that doesn't describe its own groups.
+    """The group of a target in `data` that doesn't describe its own groups.
 
     Args:
         ctx: {type}`ctx` the aspect ctx of the merging target.
         dep: {type}`Target` the dependency.
 
     Returns:
-        {type}`RunfilesGroupInfo | None` None for a plain file, which is in the
-        merging target's own group, or a target that contributes nothing.
+        {type}`RunfilesGroupInfo | None` None for a target that contributes nothing.
     """
+    if _is_plain_data_file(dep):
+        return describe.entry(name = dep.label, content = dep[DefaultInfo].files, weight = 1)
+    return _data_rule_fallback(ctx, dep)
+
+def _data_rule_fallback(ctx, dep):
     default_info = dep[DefaultInfo]
-    if _is_file(dep) or (not default_info.files and _is_empty(default_info.data_runfiles)):
+    if not default_info.files and _is_empty(default_info.data_runfiles):
         return None
     content = _union(ctx, [default_info.files, default_info.data_runfiles])
     return describe.entry(name = dep.label, content = content)
+
+def _wheel_data_fallback(ctx, dep):
+    # _own_files already collected the distribution's plain files.
+    return None if _is_plain_data_file(dep) else _data_rule_fallback(ctx, dep)
 
 def _srcs_fallback(ctx, dep):
     """The group of a rule target in `srcs` that doesn't describe its own groups.
@@ -304,7 +321,7 @@ def _describe_py_library(target, ctx):
     The group is named after the distribution for a library with a
     `.dist-info/METADATA` file in `data` (i.e. one from a wheel), and takes
     everything in its `data` too. Otherwise it's named by the library's label.
-    Its weight is the number of files in `srcs` and `data`.
+    Its weight counts sources and, for wheels only, bundled data files.
 
     Args:
         target: {type}`Target` the library.
@@ -314,7 +331,8 @@ def _describe_py_library(target, ctx):
         {type}`struct` from `describe.node`.
     """
     pyc_collection_enabled = _pyc_collection_enabled(ctx)
-    content = _own_files(target, ctx, pyc_collection_enabled)
+    package, _ = get_package_and_version(ctx.rule.files.data)
+    content = _own_files(target, ctx, pyc_collection_enabled, wheel = bool(package))
 
     # With pyi_deps_to_runfiles, a binary takes the files of pyi_deps from this
     # target's PyInfo, but not their runfiles.
@@ -325,16 +343,16 @@ def _describe_py_library(target, ctx):
             for files in _py_info_files(dep, pyc_collection_enabled)
         ])
 
-    weight = len(ctx.rule.files.srcs) + len(ctx.rule.files.data)
-    data = describe.merge_from("data", fallback = _data_fallback)
-    package, _ = get_package_and_version(ctx.rule.files.data)
+    weight = len(ctx.rule.files.srcs)
     if package:
+        weight += len(ctx.rule.files.data)
         entry = _pypi_entry(package, content, weight)
 
         # whl_library lists a console script in `data` both on its own and in a
         # filegroup, which would put it in two groups.
-        data = describe.merge_from("data", fallback = _data_fallback, into = entry.name)
+        data = describe.merge_from("data", fallback = _wheel_data_fallback, into = entry.name)
     else:
+        data = describe.merge_from("data", fallback = _data_fallback)
         kind = _kind(ctx.label)
         entry = describe.entry(
             name = ctx.label,
