@@ -4,7 +4,7 @@ load("//python:py_library.bzl", "py_library")
 load("//python:py_test.bzl", "py_test")
 load("//tests/support:py_reconfig.bzl", "py_reconfig_binary")
 load(":runfiles_groups_tests.bzl", "WALKS_TOOLCHAINS", "runfiles_groups_test_suite")
-load(":test_rules.bzl", "outputs_and_runfiles", "outputs_only")
+load(":test_rules.bzl", "generated_python", "outputs_and_runfiles", "outputs_only")
 
 outputs_only(name = "outputs_only")
 
@@ -225,3 +225,51 @@ runfiles_group_analysis_test(
 )
 
 runfiles_groups_test_suite(name = "runfiles_groups_tests")
+
+generated_python(
+    name = "messages",
+    runtime = ":foo_pkg",
+)
+
+py_binary(
+    name = "bin_proto",
+    srcs = ["main.py"],
+    main = "main.py",
+    deps = [
+        ":foo_pkg",
+        ":messages",
+    ],
+)
+
+py_library(
+    name = "messages_wrapper",
+    deps = [":messages"],
+)
+
+py_binary(
+    name = "bin_proto_via_library",
+    srcs = ["main.py"],
+    main = "main.py",
+    deps = [
+        ":foo_pkg",
+        ":messages_wrapper",
+    ],
+)
+
+py_binary(
+    name = "bin_proto_only",
+    srcs = ["main.py"],
+    main = "main.py",
+    deps = [":messages"],
+)
+
+runfiles_group_analysis_test(
+    name = "forwarded_wheel_test",
+    binaries = [
+        ":bin_proto",
+        ":bin_proto_only",
+        ":bin_proto_via_library",
+    ],
+    overlapping_group_behavior = "error",
+    target_compatible_with = WALKS_TOOLCHAINS,
+)

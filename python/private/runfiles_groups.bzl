@@ -248,6 +248,71 @@ def _dep_fallback(ctx, dep, py_outputs):
         return None
     return describe.entry(name = dep.label, content = _union(ctx, content))
 
+def _wheel_root(file):
+    # whl_library puts Python code, data and scripts under one installation
+    # root. Unrelated runfiles in the same Bazel package stay with their owner.
+    path = "/" + file.short_path
+    for directory in ["/site-packages/", "/bin/", "/data/", "/include/", "/scripts/"]:
+        root, sep, _ = path.rpartition(directory)
+        if sep:
+            return root
+    return None
+
+def _merge_python_deps(ctx, add, fallback):
+    """Keep wheel runfiles forwarded by generated libraries in the wheel group.
+
+    A rule such as py_proto_library can expose generated sources through PyInfo
+    and forward its runtime's files through DefaultInfo. The same wheel can
+    also arrive through a normal py_library edge. Both paths must use the same
+    distribution name, even when the generated library is its only consumer.
+    """
+    generated = {}
+    for dep in ctx.rule.attr.deps:
+        if PyInfo not in dep:
+            continue
+        info = dep[PyInfo]
+
+        # Ordinary Python libraries already describe their dependencies. Avoid
+        # expanding their transitive runfiles, including those of wheel wrappers.
+        if info.transitive_original_sources or not info.transitive_sources:
+            continue
+        rf = dep[DefaultInfo].default_runfiles
+        if not rf or rf.symlinks or rf.root_symlinks or rf.empty_filenames:
+            continue
+        files = rf.files.to_list()
+        wheels = {}
+        for f in files:
+            if f.basename == "METADATA" and f.dirname.endswith(".dist-info") and "/site-packages/" in "/" + f.short_path:
+                package, _ = get_package_and_version([f])
+                key = _wheel_root(f)
+
+                # A shared package with several wheels has ambiguous ownership.
+                wheels[key] = package if key not in wheels else None
+        if not wheels:
+            continue
+
+        sources = _py_info_files(dep, _pyc_collection_enabled(ctx))
+        own = {f: None for f in depset(transitive = sources).to_list()}
+        by_package = {}
+        for f in files:
+            package = wheels.get(_wheel_root(f))
+            if package and f not in own:
+                by_package.setdefault(package, []).append(f)
+            else:
+                own[f] = None
+        if by_package:
+            add.extend([_pypi_entry(package, depset(files)) for package, files in by_package.items()])
+            generated[dep.label] = describe.entry(name = dep.label, content = depset(own.keys()))
+
+    # A fallback returns one group. Keep the generated files on that edge
+    # and add the wheel entries separately so they combine with direct wheels.
+    if not generated:
+        return describe.merge_from("deps", fallback = fallback)
+    return describe.merge_from(
+        "deps",
+        fallback = lambda ctx, dep: generated.get(dep.label) or fallback(ctx, dep),
+    )
+
 def _library_dep_fallback(ctx, dep):
     """`_dep_fallback` for a `py_library`'s `deps`.
 
@@ -362,11 +427,13 @@ def _describe_py_library(target, ctx):
             weight = weight,
             merge_affinity = _MERGE_AFFINITY,
         )
+    add = [entry] if content else []
+    deps = _merge_python_deps(ctx, add, _library_dep_fallback)
     return describe.node(
-        add = [entry] if content else [],
+        add = add,
         merge_from = [
             data,
-            describe.merge_from("deps", fallback = _library_dep_fallback),
+            deps,
             describe.merge_from("srcs", fallback = _srcs_fallback),
         ],
     )
@@ -458,7 +525,7 @@ def _describe_py_executable(target, ctx):
             _RUNTIME_MERGE_FROM,
             describe.merge_from("_debugger_flag", fallback = _executable_dep_fallback),
             describe.merge_from("data", fallback = _data_fallback),
-            describe.merge_from("deps", fallback = _executable_dep_fallback),
+            _merge_python_deps(ctx, add, _executable_dep_fallback),
             describe.merge_from("srcs", fallback = _srcs_fallback),
         ]
     content.extend([rf for rf in (venv_runfiles, info.venv_interpreter_runfiles) if rf])
