@@ -30,6 +30,15 @@ def py_repositories(transition_settings = []):
     This function should be loaded and called in the user's `WORKSPACE`.
     With `bzlmod` enabled, this function is not needed since `MODULE.bazel` handles transitive deps.
 
+    When using a runfiles group packager in WORKSPACE mode, initialize its
+    feature checks after calling this function:
+
+    ```starlark
+    load("@bazel_features//:deps.bzl", "bazel_features_deps")
+
+    bazel_features_deps()
+    ```
+
     Args:
         transition_settings: A list of labels that terminal rules transition on
             by default.
@@ -59,6 +68,12 @@ def py_repositories(transition_settings = []):
         host_compatible_repo_platforms = {},
     )
     http_archive(
+        name = "bazel_features",
+        sha256 = "5450bfb2c8b4bc961c75368838f86156f563cc9adef1be7d504fc5619d54daab",
+        strip_prefix = "bazel_features-1.51.0",
+        url = "https://github.com/bazel-contrib/bazel_features/releases/download/v1.51.0/bazel_features-v1.51.0.tar.gz",
+    )
+    http_archive(
         name = "bazel_skylib",
         sha256 = "6e78f0e57de26801f6f564fa7c4a48dc8b36873e416257a92bbb0937eeac8446",
         urls = [
@@ -71,6 +86,12 @@ def py_repositories(transition_settings = []):
         sha256 = "b8b918a85f9144c01f6cfe0f45e4f2838c7413961a8ff23bc0c6cdf8bb07a3b6",
         strip_prefix = "rules_cc-0.1.5",
         urls = ["https://github.com/bazelbuild/rules_cc/releases/download/0.1.5/rules_cc-0.1.5.tar.gz"],
+    )
+    http_archive(
+        name = "rules_runfiles_group",
+        sha256 = "3c0abe3b92310694511f4a89789a647504985859a23d1ab85e05565a162e6973",
+        strip_prefix = "rules_runfiles_group-1.0.0-rc.3",
+        url = "https://github.com/bazel-contrib/rules_runfiles_group/releases/download/v1.0.0-rc.3/rules_runfiles_group-v1.0.0-rc.3.tar.gz",
     )
     http_archive(
         name = "toml.bzl",
