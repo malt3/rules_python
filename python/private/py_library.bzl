@@ -53,6 +53,13 @@ load(
 )
 load(":venv_runfiles.bzl", "get_venv_symlinks")
 
+PyLibraryGroupInfo = provider(
+    doc = "Marks a library whose runfiles groups already include the selected PyInfo files.",
+    fields = [],
+)
+
+_LIBRARY_GROUP_INFO = PyLibraryGroupInfo()
+
 LIBRARY_ATTRS = dicts.add(
     COMMON_ATTRS,
     PY_SRCS_ATTRS,
@@ -116,6 +123,11 @@ This allows optimizing the generation of symlinks to be cheaper at analysis time
         "_add_srcs_to_runfiles_flag": lambda: attrb.Label(
             default = labels.ADD_SRCS_TO_RUNFILES,
         ),
+        # Read by rules_runfiles_group's packaging aspects; see runfiles_groups.bzl.
+        "_aspect_rule_hints": lambda: attrb.LabelList(
+            default = ["//python/private:py_library_runfiles_group_describer"],
+        ),
+        "_runfiles_group_attrs": lambda: attrb.StringList(default = ["data", "deps", "srcs"]),
     },
 )
 
@@ -198,6 +210,7 @@ def py_library_impl(ctx):
 
     providers = [
         DefaultInfo(files = default_outputs, runfiles = runfiles),
+        _LIBRARY_GROUP_INFO,
         py_info,
         create_instrumented_files_info(ctx),
         PyCcLinkParamsInfo(cc_info = cc_info),
