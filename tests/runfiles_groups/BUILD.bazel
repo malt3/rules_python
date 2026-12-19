@@ -1,0 +1,1364 @@
+load("@rules_runfiles_group//runfiles_group:runfiles_group_analysis_test.bzl", "runfiles_group_analysis_test")
+load("//python:py_binary.bzl", "py_binary")
+load("//python:py_library.bzl", "py_library")
+load("//python:py_runtime.bzl", "py_runtime")
+load("//python:py_runtime_pair.bzl", "py_runtime_pair")
+load("//python:py_test.bzl", "py_test")
+load("//tests/support:py_reconfig.bzl", "py_reconfig_binary")
+load("//tests/support:support.bzl", "CC_TOOLCHAIN")
+load(":runfiles_groups_tests.bzl", "WALKS_TOOLCHAINS", "runfiles_groups_test_suite")
+load(":test_rules.bzl", "foreign_python", "forward_pair", "generated_python", "opaque_pair", "outputs_and_runfiles", "outputs_only", "relay", "relay_describer", "shared_data", "split_data", "split_data_describer")
+
+outputs_only(name = "outputs_only")
+
+outputs_and_runfiles(name = "outputs_and_runfiles")
+
+genrule(
+    name = "generated",
+    outs = ["generated.txt"],
+    cmd = "touch $@",
+)
+
+genrule(
+    name = "generated_file",
+    outs = ["generated_file.txt"],
+    cmd = "touch $@",
+)
+
+genrule(
+    name = "generate_resource",
+    outs = ["resource.txt"],
+    cmd = "touch $@",
+)
+
+# A singleton generated output can look like a plain file. Keep its data too.
+filegroup(
+    name = "resource_bundle",
+    srcs = [":generate_resource"],
+    data = ["extra.txt"],
+)
+
+filegroup(
+    name = "files",
+    srcs = ["fg.txt"],
+)
+
+py_library(
+    name = "lib_a",
+    srcs = ["liba.py"],
+    data = [
+        "data.txt",
+        "generated_file.txt",
+        ":outputs_only",
+    ],
+)
+
+filegroup(
+    name = "srcs_with_runfiles",
+    srcs = ["libc.py"],
+    data = ["srcs_data.txt"],
+)
+
+py_library(
+    name = "lib_b",
+    srcs = [
+        "libb.py",
+        ":srcs_with_runfiles",
+    ],
+    data = [":outputs_and_runfiles"],
+    deps = [":lib_a"],
+)
+
+# A console script, listed in the wheel's data both on its own and in a
+# filegroup, like whl_library does.
+genrule(
+    name = "foo_console_script",
+    outs = ["scripts/foo"],
+    cmd = "touch $@",
+)
+
+filegroup(
+    name = "foo_bin",
+    srcs = [":foo_console_script"],
+)
+
+# Looks like a library from a wheel: grouped by package name.
+py_library(
+    name = "foo_pkg",
+    srcs = ["site-packages/foo_pkg.py"],
+    data = [
+        "site-packages/_foo_native.so",
+        "site-packages/foo_pkg-1.0.dist-info/METADATA",
+        "site-packages/vendor/other-1.0.dist-info/METADATA",
+        ":foo_bin",
+        ":foo_console_script",
+    ],
+    experimental_venvs_site_packages = "//python/config_settings:venvs_site_packages",
+    imports = ["site-packages"],
+)
+
+# Wraps foo_pkg like whl_library's :pkg wraps its :srcs; adds no group.
+py_library(
+    name = "foo_pkg_wrapper",
+    srcs = [":foo_pkg"],
+    precompile = "disabled",
+    deps = [":foo_pkg"],
+)
+
+_DATA = [
+    ":files",
+    ":generated",
+    ":resource_bundle",
+    ":outputs_and_runfiles",
+    ":outputs_only",
+    "bin.txt",
+    "data.txt",  # Also in lib_a.
+]
+
+py_binary(
+    name = "bin",
+    srcs = ["main.py"],
+    data = _DATA,
+    main = "main.py",
+    deps = [
+        ":foo_pkg_wrapper",
+        ":lib_b",
+    ],
+)
+
+py_test(
+    name = "test",
+    srcs = ["main.py"],
+    data = _DATA,
+    main = "main.py",
+    tags = ["manual"],
+    deps = [":lib_b"],
+)
+
+# A singleton generated source can carry additional runfiles via a filegroup.
+genrule(
+    name = "generate_source",
+    outs = ["generated.py"],
+    cmd = "touch $@",
+)
+
+filegroup(
+    name = "generated_bundle",
+    srcs = [":generate_source"],
+    data = ["extra.txt"],
+)
+
+py_library(
+    name = "generated_lib",
+    srcs = [":generated_bundle"],
+)
+
+py_binary(
+    name = "bin_generated_direct",
+    srcs = [
+        "main.py",
+        ":generated_bundle",
+    ],
+    main = "main.py",
+    stamp = 1,
+)
+
+py_binary(
+    name = "bin_generated_indirect",
+    srcs = ["main.py"],
+    main = "main.py",
+    deps = [":generated_lib"],
+)
+
+py_binary(
+    name = "bin_in_data",
+    srcs = ["outer.py"],
+    data = [":bin"],
+    main = "outer.py",
+    deps = [":lib_a"],
+)
+
+# A third-party toolchain can supply a runtime without py_runtime_pair.
+py_runtime(
+    name = "custom_runtime",
+    interpreter = "outer.py",
+    interpreter_version_info = {
+        "major": "3",
+        "minor": "12",
+    },
+    python_version = "PY3",
+)
+
+opaque_pair(
+    name = "opaque_pair",
+    runtime = ":custom_runtime",
+)
+
+toolchain(
+    name = "opaque_toolchain",
+    toolchain = ":opaque_pair",
+    toolchain_type = "//python:toolchain_type",
+)
+
+py_reconfig_binary(
+    name = "bin_opaque_runtime",
+    srcs = ["main.py"],
+    extra_toolchains = [
+        "//tests/runfiles_groups:opaque_toolchain",
+        CC_TOOLCHAIN,
+    ],
+    main = "main.py",
+)
+
+# Forwarding ToolchainInfo does not forward the pair's aspect hints.
+py_runtime_pair(
+    name = "custom_pair",
+    py3_runtime = ":custom_runtime",
+)
+
+forward_pair(
+    name = "wrapped_pair",
+    pair = ":custom_pair",
+)
+
+toolchain(
+    name = "wrapped_toolchain",
+    toolchain = ":wrapped_pair",
+    toolchain_type = "//python:toolchain_type",
+)
+
+py_reconfig_binary(
+    name = "bin_wrapped_runtime",
+    srcs = ["main.py"],
+    extra_toolchains = [
+        "//tests/runfiles_groups:wrapped_toolchain",
+        CC_TOOLCHAIN,
+    ],
+    main = "main.py",
+)
+
+# Custom coverage adds files and replaces the runtime's coverage tool.
+py_reconfig_binary(
+    name = "bin_coverage",
+    srcs = ["main.py"],
+    collect_code_coverage = True,
+    config_settings = {"//python/config_settings:coverage": "//tests/runfiles_groups:lib_a"},
+    main = "main.py",
+)
+
+# Libraries describe their implicit pyc files.
+py_reconfig_binary(
+    name = "bin_precompiled",
+    srcs = ["main.py"],
+    config_settings = {
+        "//python/config_settings:precompile": "enabled",
+    },
+    main = "main.py",
+    deps = [":lib_b"],
+)
+
+# Neither srcs nor data collects the transitive PyInfo of a library.
+py_binary(
+    name = "bin_library_in_srcs",
+    srcs = [
+        "main.py",
+        ":lib_b",
+    ],
+    config_settings = {"//python/config_settings:add_srcs_to_runfiles": "disabled"},
+    main = "main.py",
+)
+
+py_binary(
+    name = "bin_library_in_data",
+    srcs = ["main.py"],
+    config_settings = {"//python/config_settings:add_srcs_to_runfiles": "disabled"},
+    data = [":lib_b"],
+    main = "main.py",
+)
+
+# The same files also travel through a regular deps edge.
+py_binary(
+    name = "bin_partial_srcs",
+    srcs = [
+        "main.py",
+        ":lib_b",
+    ],
+    main = "main.py",
+    deps = [":lib_a"],
+)
+
+py_binary(
+    name = "bin_partial_data",
+    srcs = ["main.py"],
+    data = [":lib_a"],
+    main = "main.py",
+    deps = [":lib_b"],
+)
+
+py_binary(
+    name = "bin_shared_main",
+    srcs = ["main.py"],
+    data = [":bin"],
+    main = "main.py",
+)
+
+# The venv's links to foo_pkg's files go into foo_pkg's group.
+py_binary(
+    name = "bin_venv",
+    srcs = ["main.py"],
+    config_settings = {
+        "//python/config_settings:venvs_site_packages": "yes",
+    } | select({
+        "@platforms//os:windows": {},
+        "//conditions:default": {
+            "//python/config_settings:bootstrap_impl": "script",
+        },
+    }),
+    main = "main.py",
+    deps = [":foo_pkg_wrapper"],
+)
+
+# Keep the original groups when the override only adds implicit pyc files.
+py_binary(
+    name = "bin_pyc_collection",
+    srcs = ["main.py"],
+    data = [
+        "bin.txt",
+        "extra.txt",
+    ],
+    main = "main.py",
+    pyc_collection = "include_pyc",
+    deps = [":lib_b"],
+)
+
+shared_data(
+    name = "left",
+    own = "bin.txt",
+    shared = "extra.txt",
+)
+
+shared_data(
+    name = "right",
+    own = "fg.txt",
+    shared = "extra.txt",
+)
+
+split_data_describer(name = "split_data_describer")
+
+# A Python root shares its interpreter and a library with a nested binary.
+# Keep the nested executable and its private wheel independently reusable,
+# including when a py_library sits between the root and the foreign rule.
+relay_describer(name = "relay_describer")
+
+py_library(
+    name = "shared",
+    srcs = ["liba.py"],
+    data = ["data.txt"],
+)
+
+py_binary(
+    name = "leaf",
+    srcs = ["outer.py"],
+    legacy_create_init = 0,
+    main = "outer.py",
+    deps = [
+        ":foo_pkg",
+        ":shared",
+    ],
+)
+
+relay(
+    name = "relay",
+    child = ":leaf",
+    extra = "extra.txt",
+    source = "libc.py",
+)
+
+py_library(
+    name = "relay_wrapper",
+    data = [":relay"],
+    deps = [":shared"],
+)
+
+py_binary(
+    name = "via_data",
+    srcs = ["main.py"],
+    data = [
+        "data.txt",
+        ":relay",
+    ],
+    legacy_create_init = 0,
+    main = "main.py",
+    deps = [":shared"],
+)
+
+py_binary(
+    name = "via_deps",
+    srcs = ["main.py"],
+    legacy_create_init = 0,
+    main = "main.py",
+    deps = [
+        ":relay",
+        ":shared",
+    ],
+)
+
+py_binary(
+    name = "via_wrapper",
+    srcs = [
+        "liba.py",
+        "main.py",
+    ],
+    legacy_create_init = 0,
+    main = "main.py",
+    deps = [
+        ":relay_wrapper",
+        ":shared",
+    ],
+)
+
+[
+    runfiles_group_analysis_test(
+        name = binary + "_test",
+        binaries = [":" + binary],
+        expected_executable_group = "@@//tests/runfiles_groups:" + binary,
+        expected_group_names = [
+            "rules_python#runtime",
+            "rules_python#pypi/foo_pkg",
+            "@@//tests/runfiles_groups:data.txt",
+            "@@//tests/runfiles_groups:leaf",
+            "@@//tests/runfiles_groups:relay",
+            "@@//tests/runfiles_groups:shared",
+            "@@//tests/runfiles_groups:" + binary,
+        ],
+        overlapping_group_behavior = "error",
+        require_describer = True,
+        target_compatible_with = WALKS_TOOLCHAINS,
+    )
+    for binary in [
+        "via_data",
+        "via_deps",
+        "via_wrapper",
+    ]
+]
+
+# A generated source in default runfiles does not imply an opaque generator.
+# Preserve an executable's transitive groups and a vendor's own wheel name.
+[
+    relay(
+        name = "generated_" + name,
+        child = ":" + name,
+        generate = True,
+        source = "libc.py",
+        vendor_group = "test#vendor" if name == "foo_pkg" else "",
+    )
+    for name in [
+        "leaf",
+        "foo_pkg",
+    ]
+]
+
+[
+    py_binary(
+        name = "via_generated_" + name,
+        srcs = ["main.py"],
+        legacy_create_init = 0,
+        main = "main.py",
+        deps = [":generated_" + name],
+    )
+    for name in [
+        "leaf",
+        "foo_pkg",
+    ]
+]
+
+[
+    runfiles_group_analysis_test(
+        name = "via_generated_" + name + "_test",
+        binaries = [":via_generated_" + name],
+        expected_group_names = ["rules_python#runtime"] + groups + ["@@//tests/runfiles_groups:via_generated_" + name],
+        overlapping_group_behavior = "error",
+        require_describer = True,
+        target_compatible_with = WALKS_TOOLCHAINS,
+    )
+    for name, groups in {
+        "foo_pkg": [
+            "test#vendor",
+            "@@//tests/runfiles_groups:generated_foo_pkg",
+        ],
+        "leaf": [
+            "rules_python#pypi/foo_pkg",
+            "@@//tests/runfiles_groups:data.txt",
+            "@@//tests/runfiles_groups:generated_leaf",
+            "@@//tests/runfiles_groups:leaf",
+            "@@//tests/runfiles_groups:shared",
+        ],
+    }.items()
+]
+
+# A vendor may group its generated source together with the entire wheel.
+# libc.py arrives separately through PyInfo and keeps the dependency label.
+relay(
+    name = "whole",
+    child = ":foo_pkg",
+    generate = True,
+    source = "libc.py",
+    vendor_group = "test#whole",
+    whole = True,
+)
+
+py_binary(
+    name = "via_whole",
+    srcs = ["main.py"],
+    legacy_create_init = 0,
+    main = "main.py",
+    deps = [":whole"],
+)
+
+runfiles_group_analysis_test(
+    name = "generator_respects_whole_vendor_group_test",
+    binaries = [":via_whole"],
+    expected_group_names = [
+        "rules_python#runtime",
+        "@@//tests/runfiles_groups:whole",
+        "test#whole",
+        "@@//tests/runfiles_groups:via_whole",
+    ],
+    overlapping_group_behavior = "error",
+    require_describer = True,
+    target_compatible_with = WALKS_TOOLCHAINS,
+)
+
+foreign_python(
+    name = "foreign",
+    payload = "fg.txt",
+    source = "libc.py",
+)
+
+py_binary(
+    name = "bin_foreign_data",
+    srcs = ["main.py"],
+    data = [":foreign"],
+    main = "main.py",
+)
+
+py_binary(
+    name = "bin_foreign_src",
+    srcs = [
+        "main.py",
+        ":foreign",
+    ],
+    main = "main.py",
+)
+
+py_binary(
+    name = "bin_foreign_dep",
+    srcs = ["main.py"],
+    main = "main.py",
+    deps = [":foreign"],
+)
+
+# Only the parent compiles libc.py. Its source is absent from both the
+# child's default runfiles and the parent's retained source set.
+py_library(
+    name = "raw",
+    srcs = ["libc.py"],
+    precompile = "disabled",
+)
+
+py_binary(
+    name = "bin_omit_source",
+    srcs = [
+        "main.py",
+        ":raw",
+    ],
+    config_settings = {"//python/config_settings:add_srcs_to_runfiles": "disabled"},
+    main = "main.py",
+    precompile = "enabled",
+    precompile_source_retention = "omit_source",
+    pyc_collection = "include_pyc",
+)
+
+# Direct data shared with the executable and with an opaque transitive input.
+py_library(
+    name = "shared_lib",
+    srcs = ["liba.py"],
+    data = [":left"],
+)
+
+py_binary(
+    name = "bin_shared_edges",
+    srcs = ["main.py"],
+    data = [
+        "extra.txt",
+        "main.py",
+    ],
+    main = "main.py",
+    pyc_collection = "include_pyc",
+    deps = [":shared_lib"],
+)
+
+# Complete siblings share foo_pkg. Its transitive occurrence should not
+# absorb the second library's own data group.
+py_library(
+    name = "with_wheel",
+    srcs = ["libb.py"],
+    data = ["fg.txt"],
+    deps = [":foo_pkg"],
+)
+
+py_binary(
+    name = "bin_shared_wheel",
+    srcs = ["main.py"],
+    data = [
+        ":foo_pkg",
+        ":with_wheel",
+    ],
+    main = "main.py",
+)
+
+runfiles_group_analysis_test(
+    name = "shared_wheel_test",
+    binaries = [":bin_shared_wheel"],
+    expected_group_names = [
+        "rules_python#runtime",
+        "rules_python#pypi/foo_pkg",
+        "@@//tests/runfiles_groups:fg.txt",
+        "@@//tests/runfiles_groups:with_wheel",
+        "@@//tests/runfiles_groups:bin_shared_wheel",
+    ],
+    overlapping_group_behavior = "error",
+    target_compatible_with = WALKS_TOOLCHAINS,
+)
+
+py_binary(
+    name = "inner_pyc",
+    srcs = ["main.py"],
+    main = "main.py",
+    precompile_source_retention = "omit_source",
+    pyc_collection = "include_pyc",
+)
+
+py_library(
+    name = "bridge",
+    deps = [":inner_pyc"],
+)
+
+# The outer binary can select a different PyInfo view of the nested one.
+py_binary(
+    name = "bin_nested_source",
+    srcs = ["outer.py"],
+    main = "outer.py",
+    pyc_collection = "disabled",
+    deps = [":bridge"],
+)
+
+py_binary(
+    name = "bin_nested_pyc",
+    srcs = ["outer.py"],
+    main = "outer.py",
+    pyc_collection = "include_pyc",
+    deps = [":bridge"],
+)
+
+runfiles_group_analysis_test(
+    name = "edge_projection_test",
+    binaries = [
+        ":bin_foreign_data",
+        ":bin_foreign_dep",
+        ":bin_foreign_src",
+        ":bin_nested_pyc",
+        ":bin_nested_source",
+        ":bin_omit_source",
+        ":bin_shared_edges",
+    ],
+    overlapping_group_behavior = "error",
+    target_compatible_with = WALKS_TOOLCHAINS,
+)
+
+split_data(
+    name = "split",
+    actual = "srcs_data.txt",
+    other = "outer.py",
+    output = "libc.py",
+)
+
+# A non-Python srcs dependency can also put its output in default
+# runfiles. The parent owns that source. Keep the additional link once.
+split_data(
+    name = "source_with_link",
+    actual = "extra.txt",
+    other = "libb.py",
+    output = "libb.py",
+)
+
+split_data(
+    name = "source_with_shared_runfile",
+    actual = "extra.txt",
+    other = "liba.py",
+    output = "libc.py",
+)
+
+py_binary(
+    name = "bin_source_with_link",
+    srcs = [
+        "main.py",
+        ":source_with_link",
+    ],
+    main = "main.py",
+)
+
+py_binary(
+    name = "bin_source_with_shared_runfile",
+    srcs = [
+        "main.py",
+        ":source_with_shared_runfile",
+    ],
+    main = "main.py",
+    deps = [":shared"],
+)
+
+# Only split's data view is present. The complete wheel and Python library
+# contributions should retain their distribution and per-data groups.
+py_binary(
+    name = "bin_data_views",
+    srcs = ["main.py"],
+    data = [
+        ":foo_pkg",
+        ":left",
+        ":lib_a",
+        ":right",
+        ":split",
+    ],
+    main = "main.py",
+)
+
+runfiles_group_analysis_test(
+    name = "data_views_test",
+    binaries = [":bin_data_views"],
+    expected_group_names = [
+        "rules_python#runtime",
+        "rules_python#pypi/foo_pkg",
+        "@@//tests/runfiles_groups:data.txt",
+        "@@//tests/runfiles_groups:generated_file.txt",
+        "@@//tests/runfiles_groups:left",
+        "@@//tests/runfiles_groups:lib_a",
+        "@@//tests/runfiles_groups:outputs_only",
+        "@@//tests/runfiles_groups:right",
+        "@@//tests/runfiles_groups:split",
+        "@@//tests/runfiles_groups:bin_data_views",
+    ],
+    overlapping_group_behavior = "error",
+    target_compatible_with = WALKS_TOOLCHAINS,
+)
+
+# The data edge omits implicit bytecode but still belongs to the wheel.
+py_reconfig_binary(
+    name = "bin_wheel_data",
+    srcs = ["main.py"],
+    config_settings = {"//python/config_settings:precompile": "enabled"},
+    data = [":foo_pkg"],
+    main = "main.py",
+)
+
+runfiles_group_analysis_test(
+    name = "wheel_data_test",
+    binaries = [":bin_wheel_data"],
+    expected_group_names = [
+        "rules_python#runtime",
+        "rules_python#pypi/foo_pkg",
+        "@@//tests/runfiles_groups:bin_wheel_data",
+    ],
+    overlapping_group_behavior = "error",
+    target_compatible_with = WALKS_TOOLCHAINS,
+)
+
+runfiles_group_analysis_test(
+    name = "coverage_groups_test",
+    binaries = [":bin_coverage"],
+    expected_group_names = [
+        "rules_python#runtime",
+        "@@//tests/runfiles_groups:data.txt",
+        "@@//tests/runfiles_groups:generated_file.txt",
+        "@@//tests/runfiles_groups:lib_a",
+        "@@//tests/runfiles_groups:outputs_only",
+        "@@//tests/runfiles_groups:bin_coverage",
+    ],
+    overlapping_group_behavior = "error",
+    target_compatible_with = WALKS_TOOLCHAINS,
+)
+
+runfiles_group_analysis_test(
+    name = "pyc_groups_test",
+    binaries = [":bin_pyc_collection"],
+    expected_group_names = [
+        "rules_python#runtime",
+        "@@//tests/runfiles_groups:bin.txt",
+        "@@//tests/runfiles_groups:data.txt",
+        "@@//tests/runfiles_groups:extra.txt",
+        "@@//tests/runfiles_groups:generated_file.txt",
+        "@@//tests/runfiles_groups:lib_a",
+        "@@//tests/runfiles_groups:lib_b",
+        "@@//tests/runfiles_groups:outputs_and_runfiles",
+        "@@//tests/runfiles_groups:outputs_only",
+        "@@//tests/runfiles_groups:srcs_with_runfiles",
+        "@@//tests/runfiles_groups:bin_pyc_collection",
+    ],
+    overlapping_group_behavior = "error",
+    target_compatible_with = WALKS_TOOLCHAINS,
+)
+
+# The launcher and interpreter can reproduce all synthetic __init__.py
+# paths independently here. Preserve the library and data identities.
+py_binary(
+    name = "bin_legacy_init",
+    srcs = ["main.py"],
+    legacy_create_init = 1,
+    main = "main.py",
+    deps = [":lib_b"],
+)
+
+runfiles_group_analysis_test(
+    name = "legacy_groups_test",
+    binaries = [":bin_legacy_init"],
+    expected_group_names = [
+        "rules_python#runtime",
+        "@@//tests/runfiles_groups:data.txt",
+        "@@//tests/runfiles_groups:generated_file.txt",
+        "@@//tests/runfiles_groups:lib_a",
+        "@@//tests/runfiles_groups:lib_b",
+        "@@//tests/runfiles_groups:outputs_and_runfiles",
+        "@@//tests/runfiles_groups:outputs_only",
+        "@@//tests/runfiles_groups:srcs_with_runfiles",
+        "@@//tests/runfiles_groups:bin_legacy_init",
+    ],
+    overlapping_group_behavior = "error",
+    target_compatible_with = WALKS_TOOLCHAINS,
+)
+
+runfiles_group_analysis_test(
+    name = "runfiles_group_test",
+    binaries = [
+        ":bin",
+        ":bin_coverage",
+        ":bin_generated_direct",
+        ":bin_generated_indirect",
+        ":bin_in_data",
+        ":bin_legacy_init",
+        ":bin_library_in_data",
+        ":bin_library_in_srcs",
+        ":bin_opaque_runtime",
+        ":bin_partial_data",
+        ":bin_partial_srcs",
+        ":bin_precompiled",
+        ":bin_pyc_collection",
+        ":bin_shared_main",
+        ":bin_source_with_link",
+        ":bin_source_with_shared_runfile",
+        ":bin_venv",
+        ":bin_wrapped_runtime",
+        ":test",
+    ],
+    overlapping_group_behavior = "error",
+    target_compatible_with = WALKS_TOOLCHAINS,
+)
+
+runfiles_group_analysis_test(
+    name = "bin_groups_test",
+    binaries = [":bin"],
+    expected_executable_group = "@@//tests/runfiles_groups:bin",
+    expected_group_names = [
+        "rules_python#runtime",
+        "rules_python#pypi/foo_pkg",
+        "@@//tests/runfiles_groups:bin.txt",
+        "@@//tests/runfiles_groups:data.txt",
+        "@@//tests/runfiles_groups:files",
+        "@@//tests/runfiles_groups:generated",
+        "@@//tests/runfiles_groups:generated_file.txt",
+        "@@//tests/runfiles_groups:lib_a",
+        "@@//tests/runfiles_groups:lib_b",
+        "@@//tests/runfiles_groups:outputs_and_runfiles",
+        "@@//tests/runfiles_groups:outputs_only",
+        "@@//tests/runfiles_groups:resource_bundle",
+        "@@//tests/runfiles_groups:srcs_with_runfiles",
+        "@@//tests/runfiles_groups:bin",
+    ],
+    target_compatible_with = WALKS_TOOLCHAINS,
+)
+
+runfiles_groups_test_suite(name = "runfiles_groups_tests")
+
+generated_python(
+    name = "messages",
+    runtime = ":foo_pkg",
+)
+
+generated_python(
+    name = "linked_messages",
+    forward_sources = True,
+    runtime = ":foo_pkg",
+    with_link = True,
+)
+
+py_binary(
+    name = "bin_proto_links",
+    srcs = ["main.py"],
+    main = "main.py",
+    deps = [
+        ":foo_pkg",
+        ":linked_messages",
+    ],
+)
+
+py_binary(
+    name = "bin_proto",
+    srcs = ["main.py"],
+    main = "main.py",
+    deps = [
+        ":foo_pkg",
+        ":messages",
+    ],
+)
+
+py_library(
+    name = "messages_wrapper",
+    deps = [":messages"],
+)
+
+py_binary(
+    name = "bin_proto_via_library",
+    srcs = ["main.py"],
+    main = "main.py",
+    deps = [
+        ":foo_pkg",
+        ":messages_wrapper",
+    ],
+)
+
+py_binary(
+    name = "bin_proto_only",
+    srcs = ["main.py"],
+    main = "main.py",
+    deps = [":messages"],
+)
+
+# PyInfo can be the only route by which a shared wheel's sources arrive.
+py_binary(
+    name = "bin_proto_sources",
+    srcs = ["main.py"],
+    config_settings = {"//python/config_settings:add_srcs_to_runfiles": "disabled"},
+    main = "main.py",
+    deps = [
+        ":foo_pkg",
+        ":linked_messages",
+    ],
+)
+
+# Two opaque generators forward the same two wheels. Neither may discard
+# their entire contribution on the assumption that the other owns it.
+py_library(
+    name = "two_wheels",
+    srcs = ["ns_alpha/site-packages/nspkg/alpha.py"],
+    data = ["ns_alpha/site-packages/ns_alpha-1.0.dist-info/METADATA"],
+    imports = ["ns_alpha/site-packages"],
+    deps = [":foo_pkg"],
+)
+
+[
+    generated_python(
+        name = name,
+        forward_sources = True,
+        runtime = ":two_wheels",
+    )
+    for name in [
+        "first_messages",
+        "second_messages",
+    ]
+]
+
+py_binary(
+    name = "bin_proto_twins",
+    srcs = ["main.py"],
+    main = "main.py",
+    deps = [
+        ":first_messages",
+        ":second_messages",
+    ],
+)
+
+# The wrapper cannot see the wheel owners that meet it at the binary.
+py_library(
+    name = "wrapped_generator",
+    deps = [":first_messages"],
+)
+
+py_binary(
+    name = "via_wrapped_generator",
+    srcs = ["main.py"],
+    legacy_create_init = 0,
+    main = "main.py",
+    deps = [
+        ":two_wheels",
+        ":wrapped_generator",
+    ],
+)
+
+runfiles_group_analysis_test(
+    name = "wrapped_generator_shares_transitive_wheels_test",
+    binaries = [":via_wrapped_generator"],
+    expected_group_names = [
+        "rules_python#runtime",
+        "rules_python#pypi/foo_pkg",
+        "rules_python#pypi/ns_alpha",
+        "@@//tests/runfiles_groups:first_messages",
+        "@@//tests/runfiles_groups:via_wrapped_generator",
+    ],
+    overlapping_group_behavior = "error",
+    require_describer = True,
+    target_compatible_with = WALKS_TOOLCHAINS,
+)
+
+# Sharing only one wheel must preserve the wrapper source and the other wheel.
+py_library(
+    name = "generator_with_source",
+    srcs = ["libb.py"],
+    deps = [":first_messages"],
+)
+
+py_binary(
+    name = "via_generator_with_source",
+    srcs = ["main.py"],
+    legacy_create_init = 0,
+    main = "main.py",
+    deps = [
+        ":foo_pkg",
+        ":generator_with_source",
+    ],
+)
+
+runfiles_group_analysis_test(
+    name = "wrapped_generator_preserves_library_source_test",
+    binaries = [":via_generator_with_source"],
+    expected_group_names = [
+        "rules_python#runtime",
+        "rules_python#pypi/foo_pkg",
+        "rules_python#pypi/ns_alpha",
+        "@@//tests/runfiles_groups:first_messages",
+        "@@//tests/runfiles_groups:generator_with_source",
+        "@@//tests/runfiles_groups:via_generator_with_source",
+    ],
+    overlapping_group_behavior = "error",
+    require_describer = True,
+    target_compatible_with = WALKS_TOOLCHAINS,
+)
+
+# A nested executable can already own one of the opaque generator's wheels.
+py_library(
+    name = "mixed_generators",
+    deps = [
+        ":first_messages",
+        ":generated_leaf",
+    ],
+)
+
+py_binary(
+    name = "via_mixed_generators",
+    srcs = ["main.py"],
+    legacy_create_init = 0,
+    main = "main.py",
+    deps = [
+        ":foo_pkg",
+        ":mixed_generators",
+    ],
+)
+
+runfiles_group_analysis_test(
+    name = "nested_binary_keeps_shared_wheel_test",
+    binaries = [":via_mixed_generators"],
+    expected_group_names = [
+        "rules_python#runtime",
+        "rules_python#pypi/foo_pkg",
+        "@@//tests/runfiles_groups:data.txt",
+        "@@//tests/runfiles_groups:first_messages",
+        "@@//tests/runfiles_groups:generated_leaf",
+        "@@//tests/runfiles_groups:leaf",
+        "@@//tests/runfiles_groups:shared",
+        "@@//tests/runfiles_groups:via_mixed_generators",
+    ],
+    overlapping_group_behavior = "error",
+    require_describer = True,
+    target_compatible_with = WALKS_TOOLCHAINS,
+)
+
+# Only one of the two wheels is also consumed by the nested binary.
+py_binary(
+    name = "via_partial_overlap",
+    srcs = ["main.py"],
+    legacy_create_init = 0,
+    main = "main.py",
+    deps = [
+        ":mixed_generators",
+        ":two_wheels",
+    ],
+)
+
+runfiles_group_analysis_test(
+    name = "partial_wheel_overlap_preserves_nested_runtime_test",
+    binaries = [":via_partial_overlap"],
+    expected_group_names = [
+        "rules_python#runtime",
+        "rules_python#pypi/foo_pkg",
+        "@@//tests/runfiles_groups:data.txt",
+        "@@//tests/runfiles_groups:first_messages",
+        "@@//tests/runfiles_groups:generated_leaf",
+        "@@//tests/runfiles_groups:leaf",
+        "@@//tests/runfiles_groups:shared",
+        "@@//tests/runfiles_groups:via_partial_overlap",
+    ],
+    overlapping_group_behavior = "error",
+    require_describer = True,
+    target_compatible_with = WALKS_TOOLCHAINS,
+)
+
+runfiles_group_analysis_test(
+    name = "forwarded_wheel_test",
+    binaries = [
+        ":bin_proto",
+        ":bin_proto_links",
+        ":bin_proto_only",
+        ":bin_proto_sources",
+        ":bin_proto_twins",
+        ":bin_proto_via_library",
+    ],
+    overlapping_group_behavior = "error",
+    target_compatible_with = WALKS_TOOLCHAINS,
+)
+
+py_library(
+    name = "indirect",
+    deps = [":shared"],
+)
+
+py_library(
+    name = "generator_data",
+    data = [":first_messages"],
+)
+
+py_library(
+    name = "generator_srcs",
+    srcs = [":first_messages"],
+)
+
+py_library(
+    name = "left_generator",
+    data = ["bin.txt"],
+    deps = [":linked_messages"],
+)
+
+py_library(
+    name = "right_generator",
+    data = ["fg.txt"],
+    deps = [":messages"],
+)
+
+py_library(
+    name = "outer_left",
+    deps = [":left_generator"],
+)
+
+py_library(
+    name = "outer_right",
+    deps = [":right_generator"],
+)
+
+py_library(
+    name = "indirect_wheel",
+    deps = [":foo_pkg"],
+)
+
+# The two generators can meet above unrelated data rules. Neither opaque
+# aliases nor an intervening data-only library should hide the shared wheel.
+[
+    shared_data(
+        name = side + "_aliases",
+        expose_files = True,
+        own = file,
+        shared = "extra.txt",
+    )
+    for side, file in [
+        ("left", "bin.txt"),
+        ("right", "fg.txt"),
+    ]
+]
+
+[
+    py_library(
+        name = side + "_files",
+        data = [file],
+    )
+    for side, file in [
+        ("left", "bin.txt"),
+        ("right", "fg.txt"),
+    ]
+]
+
+[
+    py_library(
+        name = side + "_opaque",
+        data = [":" + side + "_aliases"],
+        deps = [generator],
+    )
+    for side, generator in [
+        ("left", ":linked_messages"),
+        ("right", ":messages"),
+    ]
+]
+
+[
+    py_library(
+        name = side + "_nested",
+        deps = [
+            generator,
+            ":" + side + "_files",
+        ],
+    )
+    for side, generator in [
+        ("left", ":linked_messages"),
+        ("right", ":messages"),
+    ]
+]
+
+# Exercise source collection and the binary's own opt-out of implicit
+# bytecode. A generator can forward a wheel without forwarding its PyInfo.
+_BYTECODE = {
+    "//python/config_settings:add_srcs_to_runfiles": "disabled",
+    "//python/config_settings:precompile": "enabled",
+}
+
+_SHARED_INPUTS = {
+    "aliased_data_preserves_shared_wheel": dict(deps = [
+        ":left_opaque",
+        ":right_opaque",
+    ]),
+    "deep_generator_wrappers_share_wheel": dict(deps = [
+        ":outer_left",
+        ":outer_right",
+    ]),
+    "described_generator_shares_wheel": dict(deps = [
+        ":foo_pkg",
+        ":whole",
+    ]),
+    "generator_and_nested_binary_share_wheel": dict(deps = [
+        ":generated_leaf",
+        ":right_generator",
+    ]),
+    "generator_in_library_data_shares_wheel": dict(deps = [
+        ":foo_pkg",
+        ":generator_data",
+    ]),
+    "generator_in_library_srcs_shares_wheel": dict(deps = [
+        ":foo_pkg",
+        ":generator_srcs",
+    ]),
+    "generator_wrappers_share_wheel": dict(deps = [
+        ":left_generator",
+        ":right_generator",
+    ]),
+    "nested_data_preserves_shared_wheel": dict(deps = [
+        ":left_nested",
+        ":right_nested",
+    ]),
+    "pyc_opt_out_excludes_nested_bytecode": dict(
+        config_settings = _BYTECODE,
+        pyc_collection = "disabled",
+        deps = [
+            ":mixed_generators",
+            ":two_wheels",
+        ],
+    ),
+    "pyc_opt_out_excludes_wrapped_bytecode": dict(
+        config_settings = _BYTECODE,
+        pyc_collection = "disabled",
+        deps = [
+            ":foo_pkg",
+            ":right_generator",
+        ],
+    ),
+    "pyc_opt_out_keeps_wheel_payload": dict(
+        config_settings = _BYTECODE,
+        pyc_collection = "disabled",
+        deps = [
+            ":foo_pkg",
+            ":messages",
+        ],
+    ),
+    "pyc_opt_out_keeps_wrapped_wheel_payload": dict(
+        config_settings = _BYTECODE,
+        pyc_collection = "disabled",
+        deps = [
+            ":foo_pkg",
+            ":messages_wrapper",
+        ],
+    ),
+    "reversed_generator_wrappers_share_wheel": dict(deps = reversed([
+        ":left_generator",
+        ":right_generator",
+    ])),
+    "transitive_bytecode_has_one_owner": dict(
+        srcs = [":shared"],
+        config_settings = _BYTECODE,
+        deps = [":indirect"],
+    ),
+    "transitive_source_has_one_owner": dict(
+        srcs = ["liba.py"],
+        deps = [":indirect"],
+    ),
+    "transitive_wheel_owns_shared_bytecode": dict(
+        srcs = ["site-packages/foo_pkg.py"],
+        config_settings = _BYTECODE,
+        deps = [":indirect_wheel"],
+    ),
+    "wheel_library_owns_shared_bytecode": dict(
+        srcs = [":foo_pkg"],
+        config_settings = _BYTECODE,
+        deps = [":foo_pkg"],
+    ),
+    "wheel_owns_shared_bytecode": dict(
+        srcs = ["site-packages/foo_pkg.py"],
+        config_settings = _BYTECODE,
+        deps = [":foo_pkg"],
+    ),
+}
+
+[
+    py_reconfig_binary(
+        name = name,
+        srcs = ["main.py"] + options.get("srcs", []),
+        config_settings = options.get("config_settings", {}),
+        legacy_create_init = 0,
+        main = "main.py",
+        pyc_collection = options.get("pyc_collection", "inherit"),
+        deps = options["deps"],
+    )
+    for name, options in _SHARED_INPUTS.items()
+]
+
+[
+    runfiles_group_analysis_test(
+        name = name + "_test",
+        binaries = [":" + name],
+        expected_group_names = [
+            "rules_python#runtime",
+            "rules_python#pypi/foo_pkg",
+            "@@//tests/runfiles_groups:bin.txt",
+            "@@//tests/runfiles_groups:fg.txt",
+            "@@//tests/runfiles_groups:linked_messages",
+            "@@//tests/runfiles_groups:messages",
+            "@@//tests/runfiles_groups:" + name,
+        ] if name.endswith("generator_wrappers_share_wheel") else [],
+        overlapping_group_behavior = "error",
+        require_describer = True,
+        target_compatible_with = WALKS_TOOLCHAINS,
+    )
+    for name in _SHARED_INPUTS
+]

@@ -101,6 +101,8 @@ def _py_runtime_pair_impl(ctx):
             template_vars = template_vars,
             # PyRuntimeInfo.files cannot represent runfiles symlinks.
             _py3_runtime_runfiles = py3_runtime_runfiles,
+            # A wrapper can forward this provider without the pair's aspect hints.
+            _py_runtime_pair_label = ctx.label,
             **extra_kwargs
         ),
         template_vars,
@@ -139,6 +141,11 @@ The runtime to use for Python 3 targets. Must have `python_version` set to
 `PY3`.
 """,
         ),
+        # Read by rules_runfiles_group's packaging aspects; see runfiles_groups.bzl.
+        "_aspect_rule_hints": attr.label_list(
+            default = ["//python/private:py_runtime_pair_runfiles_group_describer"],
+        ),
+        "_runfiles_group_attrs": attr.string_list(default = []),
         "_visible_for_testing": attr.label(
             default = labels.VISIBLE_FOR_TESTING,
         ),

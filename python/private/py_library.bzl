@@ -53,6 +53,56 @@ load(
 )
 load(":venv_runfiles.bzl", "get_venv_symlinks")
 
+PyLibraryGroupInfo = provider(
+    doc = "Marks a library whose runfiles groups already include the selected PyInfo files.",
+    fields = {
+        "data": "Data edges that may be exposed through generator wrappers.",
+        "foreign": "Foreign Python edges whose runfiles may include a wheel, as a depset.",
+    },
+)
+
+_LIBRARY_GROUP_INFO = PyLibraryGroupInfo(foreign = depset(), data = depset())
+
+def _library_group_info(ctx):
+    # Do not inspect files or flatten transitive inputs during normal analysis.
+    # Only the packaging aspect needs to recognize a wheel also supplied by
+    # a foreign generator several libraries below the current target.
+    direct = []
+    transitive = []
+    data = []
+    for dep in ctx.attr.deps + ctx.attr.srcs:
+        if PyLibraryGroupInfo in dep:
+            if dep[PyLibraryGroupInfo].foreign:
+                transitive.append(dep[PyLibraryGroupInfo].foreign)
+            if dep[PyLibraryGroupInfo].data:
+                data.append(dep[PyLibraryGroupInfo].data)
+        elif PyInfo in dep or (BuiltinPyInfo != None and BuiltinPyInfo in dep):
+            direct.append(struct(
+                label = dep.label,
+                outputs = dep[DefaultInfo].files,
+                runfiles = dep[DefaultInfo].default_runfiles,
+            ))
+    for dep in ctx.attr.data:
+        if PyInfo in dep and PyLibraryGroupInfo not in dep:
+            direct.append(struct(
+                label = dep.label,
+                outputs = dep[DefaultInfo].files,
+                runfiles = dep[DefaultInfo].data_runfiles,
+            ))
+
+    # A data-only library can be a sibling of a generator. Retain its
+    # edges through transparent wrappers, without indexing ordinary wheels.
+    if not direct and not transitive and (ctx.attr.srcs or not (data or ctx.attr.data)):
+        return _LIBRARY_GROUP_INFO
+    return PyLibraryGroupInfo(
+        foreign = depset(direct, transitive = transitive),
+        data = depset([
+            struct(label = dep.label, files = dep[DefaultInfo].files, runfiles = dep[DefaultInfo].data_runfiles)
+            for dep in ctx.attr.data
+            if PyInfo not in dep
+        ], transitive = data),
+    )
+
 LIBRARY_ATTRS = dicts.add(
     COMMON_ATTRS,
     PY_SRCS_ATTRS,
@@ -116,6 +166,11 @@ This allows optimizing the generation of symlinks to be cheaper at analysis time
         "_add_srcs_to_runfiles_flag": lambda: attrb.Label(
             default = labels.ADD_SRCS_TO_RUNFILES,
         ),
+        # Read by rules_runfiles_group's packaging aspects; see runfiles_groups.bzl.
+        "_aspect_rule_hints": lambda: attrb.LabelList(
+            default = ["//python/private:py_library_runfiles_group_describer"],
+        ),
+        "_runfiles_group_attrs": lambda: attrb.StringList(default = ["data", "deps", "srcs"]),
     },
 )
 
@@ -198,6 +253,7 @@ def py_library_impl(ctx):
 
     providers = [
         DefaultInfo(files = default_outputs, runfiles = runfiles),
+        _library_group_info(ctx),
         py_info,
         create_instrumented_files_info(ctx),
         PyCcLinkParamsInfo(cc_info = cc_info),
