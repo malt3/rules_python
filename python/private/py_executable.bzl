@@ -96,6 +96,15 @@ _EXTERNAL_PATH_PREFIX = "external"
 _ZIP_RUNFILES_DIRECTORY_NAME = "runfiles"
 _INIT_PY = "__init__.py"
 
+# Toolchain aspects use the actual type, not its alias. Bazel is moving the
+# definition from @bazel_tools to rules_python.
+RUNTIME_GROUP_TOOLCHAIN = TOOLCHAIN_TYPE if rp_config.toolchain_type_in_rules_python else Label("@bazel_tools//tools/python:toolchain_type")
+
+OpaqueRuntimeInfo = provider(
+    doc = "Runfiles of a Python toolchain without a runtime group describer.",
+    fields = {"runfiles": "The executable's resolved runtime runfiles."},
+)
+
 # The settings whose values are labels.
 _LABEL_SETTINGS = [
     # keep-sorted start
@@ -114,10 +123,16 @@ EXECUTABLE_ATTRS = dicts.add(
     WINDOWS_CONSTRAINTS_ATTRS,
     # starlark flags attributes
     {
+        # Read by rules_runfiles_group's packaging aspects; see runfiles_groups.bzl.
+        "_aspect_rule_hints": attr.label_list(default = [
+            "//python/private:py_executable_runfiles_group_describer",
+            RUNTIME_GROUP_TOOLCHAIN,
+        ]),
         "_build_python_zip_flag": attr.label(default = "//python/config_settings:build_python_zip"),
         "_default_to_explicit_init_py_flag": attr.label(default = "//python/config_settings:incompatible_default_to_explicit_init_py"),
         "_python_import_all_repositories_flag": attr.label(default = "//python/config_settings:experimental_python_import_all_repositories"),
         "_python_path_flag": attr.label(default = "//python/config_settings:python_path"),
+        "_runfiles_group_attrs": attr.string_list(default = ["_debugger_flag", "data", "deps", "srcs"]),
     },
     {
         "interpreter_args": lambda: attrb.StringList(
@@ -1543,6 +1558,12 @@ def py_executable_base_impl(ctx, *, semantics, is_test, inherited_environment = 
     ))
 
     providers = []
+
+    # A custom ToolchainInfo need only supply py3_runtime. The aspect can't
+    # read that provider on a toolchain edge, so keep the already computed
+    # runfiles for these toolchains. py_runtime_pair describes its own group.
+    if not hasattr(ctx.toolchains[TOOLCHAIN_TYPE], "_py3_runtime_runfiles"):
+        providers.append(OpaqueRuntimeInfo(runfiles = runtime_details.runfiles))
 
     _add_provider_default_info(
         providers,

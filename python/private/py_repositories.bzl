@@ -73,6 +73,12 @@ def py_repositories(transition_settings = []):
         urls = ["https://github.com/bazelbuild/rules_cc/releases/download/0.1.5/rules_cc-0.1.5.tar.gz"],
     )
     http_archive(
+        name = "rules_runfiles_group",
+        sha256 = "3cfe02108537bc4db31ebbe58f6f16518978b59d0cbf054dc93de5c3a525a592",
+        strip_prefix = "rules_runfiles_group-1.0.0-rc.1",
+        url = "https://github.com/bazel-contrib/rules_runfiles_group/releases/download/v1.0.0-rc.1/rules_runfiles_group-v1.0.0-rc.1.tar.gz",
+    )
+    http_archive(
         name = "toml.bzl",
         sha256 = "63633c762bdb4d836add5a9a81deeeae93c4b2edbd62ac032733020b5652b90a",
         strip_prefix = "toml.bzl-0.4.0",
