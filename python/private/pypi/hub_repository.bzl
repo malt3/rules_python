@@ -43,7 +43,24 @@ def _impl(rctx):
         platform_config_settings = rctx.attr.platform_config_settings,
         target_platforms = rctx.attr.target_platforms,
     )
+
+    # Match the normalized names emitted by the wheel describer. Repository
+    # patterns would miss named groups and expose version-specific spoke names.
+    bucket_load = 'load("{}", "runfiles_group_bucket")\n'.format(Label("@rules_runfiles_group//runfiles_group:policy.bzl"))
+    patterns = {package: "rules_python#pypi/" + package for package in rctx.attr.whl_map}
     for path, contents in aliases.items():
+        package = path.partition("/")[0]
+
+        # Existing package and user-supplied aliases take priority. The hub
+        # bucket and the named pattern still select these distributions.
+        if (package in patterns and package != "runfiles_group" and
+            "runfiles_group" not in rctx.attr.extra_hub_aliases.get(package, [])):
+            contents = bucket_load + contents + "\n" + render.call(
+                "runfiles_group_bucket",
+                name = repr("runfiles_group"),
+                patterns = render.list([patterns[package]]),
+                visibility = render.list(["//visibility:public"]),
+            )
         rctx.file(path, contents)
 
     # NOTE: we are using the canonical name with the double '@' in order to
@@ -52,7 +69,11 @@ def _impl(rctx):
     # `requirement`, et al. macros.
     macro_tmpl = "@@{name}//{{}}:{{}}".format(name = rctx.attr.name)
 
-    rctx.file("BUILD.bazel", _BUILD_FILE_CONTENTS)
+    rctx.file("BUILD.bazel", bucket_load + _BUILD_FILE_CONTENTS + render.call(
+        "runfiles_group_bucket",
+        name = repr("runfiles_group"),
+        patterns = render.list(sorted(patterns.values())),
+    ))
     rctx.template(
         "config.bzl",
         rctx.attr._config_template,
